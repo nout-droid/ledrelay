@@ -1,0 +1,19 @@
+# Caddy op een eigen server: certificaat (Let's Encrypt) en wss:// op poort 443; het doorgeefluik draait
+# erachter op 127.0.0.1:8080 (zie doorgeefluik.service). Zet DOORGEEFLUIK_HOST op de hostnaam die naar deze
+# server wijst, in de omgeving van Caddy (bijvoorbeeld Environment= in een override van caddy.service).
+# Zie docs/DOORGEEFLUIK.md, "Neerzetten". Niet geproefd: er is geen server in dit project.
+{
+	servers {
+		timeouts {
+			# Achter een proxy telt het doorgeefluik geen trage bellers per adres meer: dat doet Caddy hier.
+			read_header 10s
+		}
+	}
+}
+
+{$DOORGEEFLUIK_HOST} {
+	reverse_proxy 127.0.0.1:8080 {
+		# Het echte adres van de beller. Caddy zet deze kop zelf en vervangt wat een beller meestuurt.
+		header_up X-Doorgeefluik-Ip {remote_host}
+	}
+}

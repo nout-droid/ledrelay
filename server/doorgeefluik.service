@@ -1,0 +1,39 @@
+# Het doorgeefluik als systemd-dienst op een eigen server, achter Caddy (zie Caddyfile).
+# Programma: relay/ bouwen met `cargo build --release --locked` en target/release/doorgeefluik kopiëren
+# naar /usr/local/bin/doorgeefluik. Dan:
+#   cp doorgeefluik.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now doorgeefluik
+# Zie docs/DOORGEEFLUIK.md, "Neerzetten". Niet geproefd: er is geen server in dit project.
+
+[Unit]
+Description=Doorgeefluik voor LED Designer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/doorgeefluik
+Environment=PORT=8080
+# Alleen bereikbaar voor Caddy op dezelfde server.
+Environment=DOORGEEFLUIK_ADRES=127.0.0.1
+Environment=DOORGEEFLUIK_IP_HEADER=x-doorgeefluik-ip
+Restart=always
+RestartSec=2
+# 4096 verbindingen plus marge.
+LimitNOFILE=16384
+
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

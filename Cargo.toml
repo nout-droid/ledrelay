@@ -1,0 +1,27 @@
+[package]
+name = "led-designer-doorgeefluik"
+version = "0.1.0"
+description = "Doorgeefluik voor LED Designer: koppelt Macs die samenwerken als ze niet op hetzelfde netwerk zitten"
+authors = ["The Bridge AV Group"]
+edition = "2021"
+publish = false
+
+[lib]
+name = "doorgeefluik"
+path = "src/lib.rs"
+
+[[bin]]
+name = "doorgeefluik"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "sync", "io-util"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde_json = "1"
+rand = "0.8"
+sha2 = "0.10"
+
+[profile.release]
+lto = true
+strip = true

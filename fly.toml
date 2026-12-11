@@ -1,0 +1,44 @@
+# Het doorgeefluik op Fly.io. Fly zet het certificaat en wss:// op poort 443 ervoor en geeft de container
+# gewoon HTTP op 8080. Zie docs/DOORGEEFLUIK.md, "Neerzetten".
+#
+# Eerste keer, in deze map (relay/):
+#   fly launch --copy-config --no-deploy     # kies de naam van de app; die komt hier bovenaan als app = "…"
+#   fly deploy --ha=false                    # precies één machine: de kamers staan in het geheugen
+#   fly scale count 1                        # voor de zekerheid, als er toch twee zijn gestart
+# Daarna bij een nieuwe versie van het doorgeefluik alleen: fly deploy --ha=false
+#
+# Niet geproefd: er is geen Fly-account in dit project. Het programma zelf is geproefd (cargo test).
+
+primary_region = "ams"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  # Fly zet deze kop zelf met het echte adres van de beller; een meegestuurde waarde telt niet.
+  DOORGEEFLUIK_IP_HEADER = "fly-client-ip"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Altijd aan: een machine die stopt gooit alle kamers weg.
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 3800
+    hard_limit = 4096
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/gezond"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

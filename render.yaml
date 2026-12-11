@@ -1,0 +1,21 @@
+# Het doorgeefluik van LED Designer op Render, gratis plan, zonder betaalkaart: er kan geen rekening komen.
+# Grenzen van het gratis plan: 5 GB uitgaand verkeer per maand (daarna staat hij stil tot de volgende maand),
+# 750 uur per maand, en na 15 minuten zonder verkeer valt hij in slaap (opstarten duurt ongeveer een minuut).
+# Zie docs/DOORGEEFLUIK.md in led-designer, hoofdstuk "Neerzetten".
+services:
+  - type: web
+    name: ledrelay
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /gezond
+    autoDeploy: true
+    domains:
+      - ledrelay.production-os.app
+    envVars:
+      - key: PORT
+        value: "8080"
+      # Cloudflare (voor Render) zet deze kop zelf en vervangt een meegestuurde; X-Forwarded-For niet.
+      - key: DOORGEEFLUIK_IP_HEADER
+        value: cf-connecting-ip

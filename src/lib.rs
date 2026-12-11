@@ -52,6 +52,8 @@ pub const CLOSE_TOO_MANY: u16 = 4429;
 const SEND_WITHIN: Duration = Duration::from_secs(5);
 /// Hetzelfde voor doorgeven: ruimer, want een stuk van 64 KB over een trage lijn mag even duren.
 const FORWARD_WITHIN: Duration = Duration::from_secs(30);
+/// Zo lang wacht het doorgeefluik na zijn sluitframe op dat van de andere kant (zie `finish`).
+const CLOSE_WITHIN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -495,9 +497,20 @@ async fn handle(mut stream: TcpStream, from: SocketAddr, relay: Arc<Relay>, tota
     }
 }
 
-async fn close(mut ws: Ws, code: u16, reason: &str) {
-    let _ = tokio::time::timeout(SEND_WITHIN, ws.send(Message::Close(Some(CloseFrame { code: CloseCode::from(code), reason: reason.into() })))).await;
-    let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
+async fn close(ws: Ws, code: u16, reason: &str) {
+    finish(ws, Some(CloseFrame { code: CloseCode::from(code), reason: reason.into() })).await;
+}
+
+/// Sluit een verbinding zoals RFC 6455 §7 het vraagt: het sluitframe sturen (of het antwoord op dat van de
+/// andere kant), wachten tot de andere kant het zijne terugstuurt of het opgeeft, en dan pas de TCP-verbinding
+/// dicht met een FIN. Liet het doorgeefluik de verbinding direct na het sluitframe vallen, dan gooide de proxy
+/// van Render dat laatste frame weg: de app kreeg geen sluitcode maar pas na 20 tot 30 s een kale 1006
+/// (gemeten 11-12-2026; lokaal, zonder proxy ertussen, ging het wel goed).
+async fn finish(mut ws: Ws, frame: Option<CloseFrame>) {
+    use tokio::io::AsyncWriteExt;
+    let _ = tokio::time::timeout(SEND_WITHIN, ws.close(frame)).await;
+    let _ = tokio::time::timeout(CLOSE_WITHIN, async { while let Some(Ok(_)) = ws.next().await {} }).await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), ws.get_mut().shutdown()).await;
 }
 
 async fn send(ws: &mut Ws, m: Message) -> bool {
@@ -608,7 +621,7 @@ async fn host(mut ws: Ws, ip: IpAddr, relay: Arc<Relay>) {
             notice = rx.recv() => match notice {
                 Some(n) => if !send(&mut ws, Message::text(n)).await { break },
                 // Vervangen door een nieuwere verbinding van dezelfde gastheer.
-                None => { let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await; return; }
+                None => return finish(ws, None).await,
             },
             m = ws.next() => match m {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
@@ -621,8 +634,7 @@ async fn host(mut ws: Ws, ip: IpAddr, relay: Arc<Relay>) {
                             }
                         }
                     }
-                    let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
-                    return;
+                    return finish(ws, None).await;
                 }
                 Some(Ok(_)) => heard = Instant::now(),
             },
@@ -634,6 +646,8 @@ async fn host(mut ws: Ws, ip: IpAddr, relay: Arc<Relay>) {
         }
     }
     gone(&relay, &room, me);
+    // Ook als de app zelf sloot: zijn sluitframe krijgt nog antwoord, pas daarna gaat de verbinding dicht.
+    finish(ws, None).await;
 }
 
 /// Wie deelt is weg: de kamer blijft nog even, voor als hij terugkomt. Is hij intussen al met een nieuwe
@@ -690,8 +704,13 @@ async fn join(mut ws: Ws, room: String, relay: Arc<Relay>) {
                 Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
                 _ => {
                     forget(&relay, &room, &id);
-                    if let Ok((late, _)) = rx.try_recv() {
-                        close(late, CLOSE_GONE, "deelnemer weg").await;
+                    // De deelnemer is weg: een lijn die hem op de valreep aannam hoort dat, en de deelnemer krijgt
+                    // nog antwoord op zijn sluitframe. Allebei tegelijk.
+                    match rx.try_recv() {
+                        Ok((late, _)) => {
+                            tokio::join!(close(late, CLOSE_GONE, "deelnemer weg"), finish(ws, None));
+                        }
+                        Err(_) => finish(ws, None).await,
                     }
                     return;
                 }
@@ -705,8 +724,13 @@ async fn join(mut ws: Ws, room: String, relay: Arc<Relay>) {
         Some(got) => got,
         None => match rx.try_recv() {
             Ok(late) if !overflow => Some(late),
-            Ok((late, _)) => {
-                close(late, CLOSE_GONE, "deelnemer weg").await;
+            Ok((late, seat)) => {
+                // Op de achtergrond: `close` wacht tot 3 s op het antwoord, en de 4408 hieronder mag daar niet op
+                // wachten (de app geeft het na 8 s op). De plaats telt mee tot de verbinding echt dicht is.
+                tokio::spawn(async move {
+                    close(late, CLOSE_GONE, "deelnemer weg").await;
+                    drop(seat);
+                });
                 None
             }
             Err(_) => None,
@@ -790,6 +814,8 @@ async fn splice(a: Ws, b: Ws, idle: Duration, mut closed: watch::Receiver<bool>)
             break;
         }
     }
-    let _ = tokio::time::timeout(Duration::from_secs(2), a_out.close()).await;
-    let _ = tokio::time::timeout(Duration::from_secs(2), b_out.close()).await;
+    // Beide kanten tegelijk netjes dicht (zie `finish`), zodat de ene kant het meteen hoort als de andere sloot.
+    if let (Ok(a), Ok(b)) = (a_in.reunite(a_out), b_in.reunite(b_out)) {
+        tokio::join!(finish(a, None), finish(b, None));
+    }
 }

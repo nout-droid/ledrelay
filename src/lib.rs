@@ -503,9 +503,12 @@ async fn close(ws: Ws, code: u16, reason: &str) {
 
 /// Sluit een verbinding zoals RFC 6455 §7 het vraagt: het sluitframe sturen (of het antwoord op dat van de
 /// andere kant), wachten tot de andere kant het zijne terugstuurt of het opgeeft, en dan pas de TCP-verbinding
-/// dicht met een FIN. Liet het doorgeefluik de verbinding direct na het sluitframe vallen, dan gooide de proxy
-/// van Render dat laatste frame weg: de app kreeg geen sluitcode maar pas na 20 tot 30 s een kale 1006
-/// (gemeten 11-12-2026; lokaal, zonder proxy ertussen, ging het wel goed).
+/// dicht met een FIN (eerder viel hij direct, met een RST).
+///
+/// Let op, gemeten op Render op 11-12-2026, vóór én na deze functie: een sluitframe van het doorgeefluik komt
+/// daar niet bij de app aan. De app krijgt pas na 20 tot 30 s een kale 1006 en dus geen sluitcode (4404, 4408,
+/// 4403, 4429). Een gewoon bericht vlak voor het sluiten komt wel aan. Lokaal gaat alles goed. Zie
+/// docs/DOORGEEFLUIK.md in led-designer, "C. Render".
 async fn finish(mut ws: Ws, frame: Option<CloseFrame>) {
     use tokio::io::AsyncWriteExt;
     let _ = tokio::time::timeout(SEND_WITHIN, ws.close(frame)).await;
@@ -814,7 +817,8 @@ async fn splice(a: Ws, b: Ws, idle: Duration, mut closed: watch::Receiver<bool>)
             break;
         }
     }
-    // Beide kanten tegelijk netjes dicht (zie `finish`), zodat de ene kant het meteen hoort als de andere sloot.
+    // Beide kanten tegelijk netjes dicht (zie `finish`). Lokaal hoort de ene kant het meteen als de andere sloot;
+    // achter Render niet (daar pas na de volgende mislukte doorgifte of na ongeveer 30 s).
     if let (Ok(a), Ok(b)) = (a_in.reunite(a_out), b_in.reunite(b_out)) {
         tokio::join!(finish(a, None), finish(b, None));
     }
